@@ -1,73 +1,42 @@
-import React, { useState, useEffect } from 'react';
-import { motion } from 'framer-motion';
-import { Activity } from 'lucide-react';
+import React from 'react';
+import { Activity, AlertCircle } from 'lucide-react';
+import SpatialPitchContainer from './SpatialPitchContainer';
+
+// Anish Dhananjay Pawar (23BCE11329)
+// V2 Migration: Replaced Flask-based image heatmap (localhost:8000)
+// with SpatialPitchContainer which uses V2 spatial data API.
 
 export default function PlayerHeatmap({ matchId, playerId, viewState = 'heatmap' }) {
-  const [hasError, setHasError] = useState(false);
-  const [isLoading, setIsLoading] = useState(true);
-
-  useEffect(() => {
-    setHasError(false);
-    setIsLoading(true);
-  }, [matchId, playerId, viewState]);
-
-  // Use a cache-buster so cached 404s don't falsely trigger onError
-  const timestamp = Date.now();
-  let imageUrl = `http://localhost:8000/api/heatmap/${matchId}/${playerId}?t=${timestamp}`;
-  if (viewState === 'xgmap') {
-    imageUrl = `http://localhost:8000/api/xgmap/${matchId}/${playerId}?t=${timestamp}`;
-  } else if (viewState === 'passnetwork') {
-    imageUrl = `http://localhost:8000/api/passnetwork/${matchId}/${playerId}?t=${timestamp}`;
-  }
-
-  const renderFallbackText = () => {
-    if (viewState === 'xgmap') return 'No Shots Recorded';
-    if (viewState === 'passnetwork') return 'No Passes Recorded';
-    return 'No Spatial Data Available';
-  };
-
-  const renderFallbackDesc = () => {
-    if (viewState === 'xgmap') return 'No shot coordinates are available for this player in this match.';
-    if (viewState === 'passnetwork') return 'No pass coordinates are available for this player in this match.';
-    return 'Match events coordinates are not available for this player in this match.';
-  };
-
-  return (
-    <div className="flex flex-col gap-4 w-full h-full">
-      {/* Image Container */}
-      <div className="w-full h-full relative rounded-xl overflow-hidden bg-[#1e1e1e] shadow-inner border border-gray-200 dark:border-zinc-800 flex items-center justify-center min-h-75">
-        {hasError ? (
+  // If no match is selected yet, show a helpful prompt
+  if (!matchId) {
+    return (
+      <div className="flex flex-col gap-4 w-full h-full">
+        <div className="w-full relative rounded-xl overflow-hidden bg-[#1e1e1e] shadow-inner border border-gray-200 dark:border-zinc-800 flex items-center justify-center min-h-75">
           <div className="flex flex-col items-center justify-center p-8">
             <Activity className="text-gray-400 dark:text-zinc-600 mb-4" size={48} />
             <p className="text-gray-500 dark:text-zinc-400 font-display font-bold uppercase tracking-widest text-sm text-center">
-              {renderFallbackText()}
+              No Match Selected
             </p>
             <p className="text-gray-400 dark:text-zinc-500 text-xs text-center mt-2 max-w-xs">
-              {renderFallbackDesc()}
+              Select a league, season, and match above to view the player's spatial heatmap.
             </p>
           </div>
-        ) : (
-          <>
-            {isLoading && (
-              <div className="absolute inset-0 flex items-center justify-center bg-[#1e1e1e] z-10">
-                <div className="w-10 h-10 border-4 border-green-500 border-t-transparent rounded-full animate-spin"></div>
-              </div>
-            )}
-            <motion.img
-              initial={{ opacity: 0, scale: 0.95 }}
-              animate={{ opacity: isLoading ? 0 : 1, scale: isLoading ? 0.95 : 1 }}
-              transition={{ duration: 0.5 }}
-              src={imageUrl}
-              alt={`${viewState} for player ${playerId} in match ${matchId}`}
-              className="w-full h-auto object-contain z-0"
-              onLoad={() => setIsLoading(false)}
-              onError={() => {
-                setIsLoading(false);
-                setHasError(true);
-              }}
-            />
-          </>
-        )}
+        </div>
+      </div>
+    );
+  }
+
+  // Use SpatialPitchContainer with player filter to render the heatmap
+  // This uses the V2 /api/spatial/match/:id endpoint and filters by player_id
+  return (
+    <div className="flex flex-col gap-2 w-full">
+      <SpatialPitchContainer matchId={matchId} filterPlayerId={playerId} />
+      <div className="flex items-start gap-2 px-2">
+        <AlertCircle size={14} className="text-gray-400 dark:text-zinc-600 mt-0.5 shrink-0" />
+        <p className="text-[10px] text-gray-400 dark:text-zinc-600 leading-relaxed">
+          Spatial data (heatmaps, passes, shots) is only available for matches with StatsBomb event data in the database. 
+          If no events appear, this match may not have spatial data seeded yet.
+        </p>
       </div>
     </div>
   );

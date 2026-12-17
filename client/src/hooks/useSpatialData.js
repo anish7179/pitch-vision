@@ -1,128 +1,182 @@
-// ============================================
+// ════════════════════════════════════════════════════════════
 // src/hooks/useSpatialData.js
-// ============================================
+// ════════════════════════════════════════════════════════════
 // Custom hook for fetching, caching, and filtering spatial event data.
-//
-// ARCHITECTURE:
-// Composes on top of the project's existing `useApi` hook to inherit
-// its loading/error/quota-exhausted state machine, then layers on
-// spatial-specific concerns: event type filtering, team filtering,
-// and container-aware coordinate scaling.
-//
-// INTERVIEW CONCEPT — Derived State:
-// Instead of storing filtered results in separate state (which
-// causes stale bugs), we derive them with useMemo from the
-// canonical `data` + `activeFilter`. This guarantees the filtered
-// view is always in sync with the source of truth.
-// ============================================
+// Supports multi-select filtering: any combination of event types.
+// ════════════════════════════════════════════════════════════
 
 import { useState, useMemo, useCallback } from 'react';
 import { useApi } from './useApi';
 
-// Available event type filters for the UI toggle bar
+// Canonical filter keys — used as identifiers in the activeFilters Set
 export const EVENT_FILTERS = {
-  ALL: 'All',
-  PASS: 'Pass',
-  SHOT: 'Shot',
-  HEATMAP: 'Heatmap',
+  ALL:         'All',
+  PASS:        'Pass',
+  SHOT:        'Shot',
+  DRIBBLE:     'Dribble',
+  CROSS:       'Cross',
+  DUEL:        'Duel',        // Tackle + Interception + Clearance
+  HEATMAP:     'Heatmap',
 };
 
+// Metadata for each filter option (used by the dropdown UI)
+export const FILTER_OPTIONS = [
+  { key: EVENT_FILTERS.PASS,    label: 'Passes',       color: '#3b82f6', icon: '→' },
+  { key: EVENT_FILTERS.SHOT,    label: 'Shots',        color: '#FFE600', icon: '◎' },
+  { key: EVENT_FILTERS.CROSS,   label: 'Crosses',      color: '#22d3ee', icon: '↗' },
+  { key: EVENT_FILTERS.DRIBBLE, label: 'Dribbles',     color: '#f97316', icon: '~' },
+  { key: EVENT_FILTERS.DUEL,    label: 'Duels',        color: '#a855f7', icon: '◆' },
+  { key: EVENT_FILTERS.HEATMAP, label: 'Heatmap',      color: '#ff6b35', icon: '▓' },
+];
+
+// Event_type values that map to the DUEL bucket
+const DUEL_EVENT_TYPES = new Set(['Tackle', 'Interception', 'Clearance']);
+
 /**
- * Custom hook for spatial event data.
+ * Returns true if the event matches any of the selected filter keys.
+ * When `activeFilters` is empty, all events pass (= "All Events" mode).
+ */
+function eventMatchesFilters(e, activeFilters) {
+  if (activeFilters.size === 0) return true; // empty = All Events
+
+  // Special handling: HEATMAP alone behaves like ALL (renders all positions)
+  const hasOnlyHeatmap = activeFilters.size === 1 && activeFilters.has(EVENT_FILTERS.HEATMAP);
+  if (hasOnlyHeatmap) return true;
+
+  for (const key of activeFilters) {
+    if (key === EVENT_FILTERS.HEATMAP) continue; // heatmap doesn't filter events
+    if (key === EVENT_FILTERS.PASS    && e.event_type === 'Pass')        return true;
+    if (key === EVENT_FILTERS.SHOT    && e.event_type === 'Shot')        return true;
+    if (key === EVENT_FILTERS.CROSS   && e.event_type === 'Cross')       return true;
+    if (key === EVENT_FILTERS.DRIBBLE && e.event_type === 'Dribble')     return true;
+    if (key === EVENT_FILTERS.DUEL    && DUEL_EVENT_TYPES.has(e.event_type)) return true;
+  }
+  return false;
+}
+
+/**
+ * Custom hook for spatial event data with multi-select filtering.
  *
- * @param {string|null} matchId - The match ID to fetch spatial data for.
- *                                Pass null to skip fetching.
- * @returns {{
- *   events: Array,           - Raw unscaled events from the API
- *   filteredEvents: Array,   - Events filtered by the active event type
- *   loading: boolean,
- *   error: string|null,
- *   activeFilter: string,    - Currently active event type filter
- *   setActiveFilter: Function,
- *   teamFilter: string|null, - Currently active team filter
- *   setTeamFilter: Function,
- *   eventCount: number,      - Total count of filtered events
- *   uniqueTeams: Array,      - Unique team names extracted from the data
- * }}
+ * `activeFilters` is a Set<string> of EVENT_FILTERS keys.
+ *   - Empty Set  → All Events (default)
+ *   - {HEATMAP}  → Heatmap mode (all positions as heat)
+ *   - {PASS, SHOT} → Show only passes and shots simultaneously
+ *
+ * @param {string|null} matchId
+ * @param {string|null} filterPlayerId
  */
 export function useSpatialData(matchId, filterPlayerId = null) {
-  // ── Filter State ──────────────────────────────────────────
-  const [activeFilter, setActiveFilter] = useState(EVENT_FILTERS.ALL);
+  // ── Filter State: Set of active filter keys ───────────────
+  // Empty = All Events (no restriction)
+  const [activeFilters, setActiveFilters] = useState(new Set());
   const [teamFilter, setTeamFilter] = useState(null);
 
-  // ── Data Fetching ─────────────────────────────────────────
-  // Compose on useApi. The URL is null when matchId is absent,
-  // which tells useApi to skip the fetch entirely.
-  const url = matchId ? `/spatial/match/${matchId}` : null;
-  const { data, loading, error, refetch } = useApi(url, { matchId });
+  // ── Toggle a single filter key ────────────────────────────
+  const toggleFilter = useCallback((key) => {
+    setActiveFilters(prev => {
+      const next = new Set(prev);
 
-  // ── Derived: Raw events array ─────────────────────────────
-  // The API returns { success, count, data: [...] }.
-  // useApi already unwraps `response.data.data` when `success` is true,
-  // so `data` here is the raw array of event objects.
+      // HEATMAP is exclusive — selecting it clears everything else
+      if (key === EVENT_FILTERS.HEATMAP) {
+        if (next.has(key)) {
+          next.delete(key); // deselect → back to All Events
+        } else {
+          next.clear();
+          next.add(key);
+        }
+        return next;
+      }
+
+      // If heatmap was previously active, clear it when switching to event types
+      if (next.has(EVENT_FILTERS.HEATMAP)) next.delete(EVENT_FILTERS.HEATMAP);
+
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+      return next;
+    });
+  }, []);
+
+  // ── Data Fetching ─────────────────────────────────────────
+  const url = matchId
+    ? filterPlayerId
+      ? `/spatial/match/${matchId}?player_id=${filterPlayerId}`
+      : `/spatial/match/${matchId}`
+    : null;
+  const { data, loading, error, refetch } = useApi(url, { matchId, filterPlayerId });
+
+  // ── Derived: Raw events ───────────────────────────────────
   const events = useMemo(() => {
     if (!data) return [];
-    // Handle both unwrapped array and wrapped { data: [...] } shapes
     return Array.isArray(data) ? data : (data.data ?? []);
   }, [data]);
 
   // ── Derived: Unique team names ────────────────────────────
-  // Extracted once from the full dataset so the UI can render
-  // a team toggle without a separate API call.
   const uniqueTeams = useMemo(() => {
-    const teamSet = new Set(events.map((e) => e.team).filter(Boolean));
-    return Array.from(teamSet);
+    const s = new Set(events.map(e => e.team).filter(Boolean));
+    return Array.from(s);
+  }, [events]);
+
+  // ── Derived: Per-type counts for dropdown badges ──────────
+  const eventTypeCounts = useMemo(() => {
+    const c = { Pass: 0, Shot: 0, Dribble: 0, Cross: 0, Duel: 0 };
+    events.forEach(e => {
+      if (e.event_type === 'Pass')           c.Pass++;
+      else if (e.event_type === 'Shot')      c.Shot++;
+      else if (e.event_type === 'Dribble')   c.Dribble++;
+      else if (e.event_type === 'Cross')     c.Cross++;
+      else if (DUEL_EVENT_TYPES.has(e.event_type)) c.Duel++;
+    });
+    return c;
   }, [events]);
 
   // ── Derived: Filtered events ──────────────────────────────
-  // Computed from the canonical events array + active filters.
-  // No separate state needed — this is always in sync.
+  const isHeatmapMode = activeFilters.has(EVENT_FILTERS.HEATMAP) && activeFilters.size === 1;
+
   const filteredEvents = useMemo(() => {
     let result = events;
 
-    // Filter by specific player if provided (Compare Mode)
-    if (filterPlayerId) {
-      result = result.filter((e) => e.player_id === filterPlayerId);
+    // NOTE: Player filtering is done server-side via ?player_id= query param.
+    // We intentionally do NOT re-filter here — when player.id is empty/null
+    // the client-side filter would incorrectly drop all events except injected
+    // real goals, producing "1 event" bugs.
+
+    // Multi-select event type filter
+    if (activeFilters.size > 0 && !isHeatmapMode) {
+      result = result.filter(e => eventMatchesFilters(e, activeFilters));
     }
 
-    // Filter by event type (Pass, Shot, etc.) unless ALL or HEATMAP mode is selected
-    if (activeFilter !== EVENT_FILTERS.ALL && activeFilter !== EVENT_FILTERS.HEATMAP) {
-      result = result.filter((e) => e.event_type === activeFilter);
-    }
-
-    // Filter by team (only if not filtering by player)
+    // Team filter (only when not in player-specific view)
     if (teamFilter && !filterPlayerId) {
-      result = result.filter((e) => e.team === teamFilter);
+      result = result.filter(e => e.team === teamFilter);
     }
 
     return result;
-  }, [events, activeFilter, teamFilter, filterPlayerId]);
+  }, [events, activeFilters, teamFilter, filterPlayerId, isHeatmapMode]);
 
-  // ── Reset filters when match changes ──────────────────────
+
+  // ── Reset ──────────────────────────────────────────────────
   const resetFilters = useCallback(() => {
-    setActiveFilter(EVENT_FILTERS.ALL);
+    setActiveFilters(new Set());
     setTeamFilter(null);
   }, []);
 
   return {
-    // Data
     events,
     filteredEvents,
     eventCount: filteredEvents.length,
     uniqueTeams,
-
-    // Loading / Error
+    eventTypeCounts,
     loading,
     error,
-
-    // Filters
-    activeFilter,
-    setActiveFilter,
+    activeFilters,
+    toggleFilter,
+    isHeatmapMode,
     teamFilter,
     setTeamFilter,
     resetFilters,
-
-    // Actions
     refetch,
   };
 }
