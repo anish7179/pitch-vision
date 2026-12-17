@@ -12,6 +12,7 @@
     "seed:statsbomb-full": "node scripts/seedStatsBombFull.js"
   },
   "dependencies": {
+    "@faker-js/faker": "^10.5.0",
     "axios": "^1.7.9",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.5",

@@ -3,12 +3,11 @@ import React, { createContext, useContext, useState, useEffect } from 'react';
 const ThemeContext = createContext();
 
 export function ThemeProvider({ children }) {
-  const [darkMode, setDarkMode] = useState(false);
+  const [darkMode, setDarkMode] = useState(true);
 
-  // On mount, read from local storage or default to light
   useEffect(() => {
     const savedTheme = localStorage.getItem('pitchvision-theme');
-    const isDark = savedTheme === 'dark';
+    const isDark = savedTheme ? savedTheme === 'dark' : true;
     setDarkMode(isDark);
     if (isDark) {
       document.documentElement.classList.add('dark');
@@ -32,7 +31,7 @@ export function ThemeProvider({ children }) {
 
   return (
     <ThemeContext.Provider value={{ darkMode, toggleTheme }}>
-      <div className="w-full h-full text-gray-900 dark:text-white transition-colors duration-300">
+      <div className="w-full min-h-screen bg-slate-50 dark:bg-[#0a0a0a] text-slate-900 dark:text-zinc-100 transition-colors duration-200 font-sans">
         {children}
       </div>
     </ThemeContext.Provider>

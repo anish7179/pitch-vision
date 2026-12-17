@@ -48,7 +48,10 @@ import authRoutes from './routes/auth.routes.js';
 import dashboardRoutes from './routes/dashboard.routes.js';
 import footballRoutes from './routes/football.routes.js';
 import spatialRoutes from './routes/spatial.routes.js';
-import { syncSpatialIndexes } from './models/SpatialEvent.js';
+import espnRoutes from './routes/espn.routes.js';
+import liveRoutes from './routes/live.routes.js';
+
+// V2: Indexes are created by the seed script — no model sync needed
 
 // ── Create Express app ───────────────────────────────────────
 const app = express();
@@ -147,6 +150,9 @@ app.use('/api/auth', authRoutes);
 app.use('/api/dashboards', dashboardRoutes);
 app.use('/api/football', footballRoutes);
 app.use('/api/spatial', spatialRoutes);
+app.use('/api/espn', espnRoutes);
+app.use('/api/live', liveRoutes);
+
 
 // ── 404 Handler ──────────────────────────────────────────────
 app.use('*', (req, res) => {
@@ -168,16 +174,16 @@ const startServer = async () => {
     // Connect to MongoDB (with retry logic)
     await connectDB();
 
-    // Synchronize compound indexes on the SpatialEvent collection
-    await syncSpatialIndexes();
+    // V2: Indexes already created by seed_database.js
+    console.log('📇  V2 database mode — indexes managed by seed script.');
 
     // Redis connects automatically on import via ioredis.
     // We just log its current status — no await needed because
     // Redis is a non-critical cache layer (graceful degradation).
     console.log(`🔌  [Redis] Initial status: ${getRedisStatus()}`);
 
-    // Start the live match cron job AFTER MongoDB is connected
-    startLiveMatchCron();
+    // V2: No live match cron needed (historical database)
+    // startLiveMatchCron();
 
     // Use httpServer.listen() instead of app.listen()
     // so Socket.io shares the same port.
